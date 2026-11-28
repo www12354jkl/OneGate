@@ -1,0 +1,32 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: onegate-gateway-service
+  threads:
+    virtual:
+      enabled: ${ONEGATE_VIRTUAL_THREADS:true}
+  rabbitmq:
+    host: ${RABBITMQ_HOST:127.0.0.1}
+    port: ${RABBITMQ_PORT:5673}
+    username: ${RABBITMQ_USER:guest}
+    password: ${RABBITMQ_PASS:guest}
+
+onegate:
+  billing:
+    # 生产默认 FAIL_CLOSE（计费 RPC 不可达时拒绝放行防资损）；本地纯网关调试可通过环境变量显式切换为 FAIL_OPEN
+    fail-mode: ${ONEGATE_BILLING_FAIL_MODE:FAIL_CLOSE}
+    max-freeze-tokens: ${ONEGATE_MAX_FREEZE_TOKENS:8192}
+
+dubbo:
+  application:
+    name: onegate-gateway-service
+    qos-enable: false
+  registry:
+    address: nacos://${NACOS_HOST:127.0.0.1}:${NACOS_PORT:8858}
+    parameters:
+      namespace: public
+  consumer:
+    check: false
+    timeout: 3000

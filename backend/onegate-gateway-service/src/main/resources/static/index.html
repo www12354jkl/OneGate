@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="light">
+    <title>OneGate · 实时监控与混沌实验控制台</title>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600;700&family=Fira+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['"Fira Sans"', '"PingFang SC"', '"Microsoft YaHei"', 'system-ui', 'sans-serif'],
+                        mono: ['"Fira Code"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'monospace']
+                    },
+                    colors: {
+                        // 语义化色板 (Light · 清爽金融级网关)
+                        canvas: '#f8fafc',
+                        surface: '#ffffff',
+                        raised: '#f8fafc',
+                        line: '#e2e8f0',
+                        'line-strong': '#cbd5e1'
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body {
+            background-color: #f8fafc;
+            background-image:
+                radial-gradient(900px 420px at 12% -10%, rgba(16, 185, 129, 0.10), transparent 60%),
+                radial-gradient(800px 400px at 92% -5%, rgba(99, 102, 241, 0.10), transparent 60%);
+            background-attachment: fixed;
+        }
+        .card {
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+        }
+        .num { font-variant-numeric: tabular-nums; }
+        .scroll-thin::-webkit-scrollbar { width: 6px; height: 6px; }
+        .scroll-thin::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 9999px; }
+
+        /* 熔断 OPEN 呼吸灯 */
+        @keyframes breathe { 0%, 100% { box-shadow: 0 0 0 0 rgba(244, 63, 94, .35); } 50% { box-shadow: 0 0 0 6px rgba(244, 63, 94, 0); } }
+        .breathe { animation: breathe 1.8s ease-in-out infinite; }
+
+        @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+        .toast-in { animation: toast-in .2s ease-out; }
+
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { animation: none !important; transition-duration: .01ms !important; }
+        }
+    </style>
+</head>
+
+<body class="min-h-screen font-sans text-slate-900 antialiased selection:bg-emerald-200">
+
+    <!-- SVG 图标库 (Lucide 风格，统一 24x24 描边) -->
+    <svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true" focusable="false">
+        <symbol id="i-zap" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></symbol>
+        <symbol id="i-scale" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10"/><path d="M12 3v18"/><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/></symbol>
+        <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+        <symbol id="i-swords" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 17.5 3 6V3h3l11.5 11.5"/><path d="m13 19 6-6"/><path d="m16 16 4 4"/><path d="m19 21 2-2"/><path d="M14.5 6.5 18 3h3v3l-3.5 3.5"/><path d="m5 14 4 4"/><path d="m7 17-3 3"/><path d="m3 19 2 2"/></symbol>
+        <symbol id="i-bomb" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="13" r="9"/><path d="m19.5 9.5 1.8-1.8a2.4 2.4 0 0 0 0-3.4l-1.6-1.6a2.41 2.41 0 0 0-3.4 0l-1.8 1.8"/><path d="m22 2-1.5 1.5"/></symbol>
+        <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></symbol>
+        <symbol id="i-terminal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></symbol>
+        <symbol id="i-receipt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 17.5v-11"/></symbol>
+        <symbol id="i-send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></symbol>
+        <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></symbol>
+        <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+        <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+        <symbol id="i-loader" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></symbol>
+    </svg>
+
+    <!-- 顶部导航 -->
+    <header class="sticky top-0 z-30 border-b border-line bg-white/80 backdrop-blur-md">
+        <div class="mx-auto max-w-[1600px] px-4 md:px-6 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+                <div class="grid place-items-center h-9 w-9 shrink-0 rounded-lg bg-emerald-50 ring-1 ring-emerald-200 text-emerald-600">
+                    <svg class="h-5 w-5" aria-hidden="true"><use href="#i-zap"/></svg>
+                </div>
+                <div class="min-w-0">
+                    <div class="flex items-center gap-2">
+                        <h1 class="text-base font-semibold tracking-tight">OneGate <span class="text-slate-500 font-normal">Console</span></h1>
+                        <span class="hidden sm:inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-600 ring-1 ring-line-strong whitespace-nowrap">v1.0.0 · Virtual Threads</span>
+                    </div>
+                    <p class="text-xs text-slate-600 truncate">高并发 AI 流量网关 · 实时 Token 计费限流 · 混沌实验控制台</p>
+                </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+                <!-- 服务连通性 -->
+                <span id="pillGateway" class="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-xs text-slate-600 ring-1 ring-line-strong">
+                    <span class="h-1.5 w-1.5 rounded-full bg-slate-400"></span><span>Gateway :8080</span>
+                </span>
+                <span id="pillBilling" class="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-xs text-slate-600 ring-1 ring-line-strong">
+                    <span class="h-1.5 w-1.5 rounded-full bg-slate-400"></span><span>Billing :8081</span>
+                </span>
+                <span class="mx-1 hidden md:block h-5 w-px bg-line-strong"></span>
+                <span class="inline-flex items-center gap-1.5 text-xs text-slate-600">
+                    <span class="relative flex h-2 w-2"><span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60"></span><span class="relative inline-flex h-2 w-2 rounded-full bg-emerald-500"></span></span>
+                    实时刷新 1.5s
+                </span>
+                <button onclick="refreshAll()" class="cursor-pointer inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-medium text-slate-700 ring-1 ring-line-strong shadow-sm transition-colors duration-200 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500">
+                    <svg class="h-3.5 w-3.5" aria-hidden="true"><use href="#i-refresh"/></svg>手动刷新
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <main class="mx-auto max-w-[1600px] px-4 md:px-6 py-5 space-y-5">
+
+        <!-- 面板 1：配额天平与黄金对账 -->
+        <section class="card rounded-2xl p-5 md:p-6 shadow-sm" aria-labelledby="h-balance">
+            <div class="flex flex-col xl:flex-row xl:items-center justify-between gap-4 mb-5">
+                <div class="min-w-0">
+                    <h2 id="h-balance" class="flex flex-wrap items-center gap-2 text-base font-semibold">
+                        <svg class="h-5 w-5 text-emerald-600" aria-hidden="true"><use href="#i-scale"/></svg>
+                        实时配额天平 · 黄金对账
+                        <span class="ml-1 rounded-md bg-indigo-50 px-2 py-0.5 font-mono text-xs text-indigo-700 ring-1 ring-indigo-200">租户 <span id="tenantIdDisplay">tenant_001</span></span>
+                    </h2>
+                    <p class="mt-1 text-xs text-slate-600">守恒公式：<span class="font-mono text-slate-800">初始额度 = Redis 可用 + Redis 冻结 + MySQL 累计实耗</span>，任意并发下误差必须为 0 Token</p>
+                </div>
+
+                <!-- 三个混沌实验 -->
+                <div class="flex flex-wrap gap-2" role="group" aria-label="混沌实验操作">
+                    <button onclick="resetTenantQuota()" class="cursor-pointer inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-colors duration-200 hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:ring-offset-white">
+                        <svg class="h-4 w-4" aria-hidden="true"><use href="#i-refresh"/></svg>重置 10,000 额度
+                    </button>
+                    <button onclick="runConcurrencyRace()" class="cursor-pointer inline-flex items-center gap-1.5 rounded-lg bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-800 ring-1 ring-amber-300 transition-colors duration-200 hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500">
+                        <svg class="h-4 w-4" aria-hidden="true"><use href="#i-swords"/></svg>并发争抢额度
+                    </button>
+                    <button onclick="injectHangingDeadlock()" class="cursor-pointer inline-flex items-center gap-1.5 rounded-lg bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-800 ring-1 ring-rose-300 transition-colors duration-200 hover:bg-rose-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500">
+                        <svg class="h-4 w-4" aria-hidden="true"><use href="#i-bomb"/></svg>注入悬挂死账
+                    </button>
+                </div>
+            </div>
+
+            <!-- 4 组指标 -->
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
+                <div class="rounded-xl bg-raised p-4 ring-1 ring-line">
+                    <div class="flex items-center gap-2 text-xs font-medium text-slate-700"><span class="h-2 w-2 rounded-sm bg-slate-500"></span>初始总配额 Init</div>
+                    <div id="statInit" class="num mt-2 font-mono text-2xl md:text-3xl font-semibold text-slate-900">--</div>
+                    <div class="mt-1 text-[11px] text-slate-600">MySQL 对账基准</div>
+                </div>
+                <div class="rounded-xl bg-emerald-50/60 p-4 ring-1 ring-emerald-200">
+                    <div class="flex items-center gap-2 text-xs font-medium text-emerald-800"><span class="h-2 w-2 rounded-sm bg-emerald-500"></span>可用余额 Avail</div>
+                    <div id="statAvail" class="num mt-2 font-mono text-2xl md:text-3xl font-semibold text-emerald-700">--</div>
+                    <div class="mt-1 text-[11px] text-slate-600">Redis 原子扣减实时值</div>
+                </div>
+                <div class="rounded-xl bg-amber-50/60 p-4 ring-1 ring-amber-200">
+                    <div class="flex items-center gap-2 text-xs font-medium text-amber-800"><span class="h-2 w-2 rounded-sm bg-amber-500"></span>冻结中 Frozen</div>
+                    <div id="statFrozen" class="num mt-2 font-mono text-2xl md:text-3xl font-semibold text-amber-700">--</div>
+                    <div class="mt-1 text-[11px] text-slate-600">在途请求锁定 · 防超卖</div>
+                </div>
+                <div class="rounded-xl bg-indigo-50/60 p-4 ring-1 ring-indigo-200">
+                    <div class="flex items-center gap-2 text-xs font-medium text-indigo-800"><span class="h-2 w-2 rounded-sm bg-indigo-500"></span>累计实耗 Used</div>
+                    <div id="statUsed" class="num mt-2 font-mono text-2xl md:text-3xl font-semibold text-indigo-700">--</div>
+                    <div class="mt-1 text-[11px] text-slate-600">已结算请求真实消耗</div>
+                </div>
+            </div>
+
+            <!-- 额度构成条 -->
+            <div class="mt-4">
+                <div class="mb-1.5 flex items-center justify-between text-[11px] text-slate-600">
+                    <span>额度构成 (占初始总配额)</span>
+                    <span class="num font-mono" id="splitLegend">--</span>
+                </div>
+                <div class="flex h-2.5 w-full overflow-hidden rounded-full bg-slate-200" role="img" aria-label="额度构成条" id="splitBar">
+                    <div id="barAvail" class="h-full bg-emerald-500 transition-[width] duration-500" style="width:0%"></div>
+                    <div id="barFrozen" class="h-full bg-amber-400 transition-[width] duration-500" style="width:0%"></div>
+                    <div id="barUsed" class="h-full bg-indigo-500 transition-[width] duration-500" style="width:0%"></div>
+                </div>
+            </div>
+
+            <!-- 对账横幅 -->
+            <div id="reconcileBanner" role="status" aria-live="polite" class="mt-4 flex flex-col md:flex-row md:items-center justify-between gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 transition-colors duration-300">
+                <div class="flex items-center gap-2.5">
+                    <span id="reconcileIcon" class="grid h-6 w-6 place-items-center rounded-full bg-emerald-100 text-emerald-700"><svg class="h-4 w-4" aria-hidden="true"><use href="#i-check"/></svg></span>
+                    <span id="reconcileStatusText" class="text-sm font-semibold text-emerald-800">等待对账数据…</span>
+                </div>
+                <div id="reconcileFormula" class="num hidden md:block truncate font-mono text-xs text-slate-600">计算中…</div>
+            </div>
+        </section>
+
+        <div class="grid grid-cols-1 xl:grid-cols-12 gap-5">
+
+            <!-- 面板 2：渠道熔断沙盘 -->
+            <section class="card xl:col-span-5 rounded-2xl p-5 md:p-6 shadow-sm flex flex-col" aria-labelledby="h-channels">
+                <div class="flex items-start justify-between gap-3">
+                    <div>
+                        <h3 id="h-channels" class="flex items-center gap-2 text-base font-semibold">
+                            <svg class="h-5 w-5 text-sky-600" aria-hidden="true"><use href="#i-shield"/></svg>
+                            渠道熔断与 Failover 沙盘
+                        </h3>
+                        <p class="mt-1 text-xs leading-relaxed text-slate-600">主渠道返回 429 / 5xx 时，滑动窗口统计错误率，超阈值自动熔断，流量秒级切往备用渠道。</p>
+                    </div>
+                    <span class="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-600 ring-1 ring-line-strong">窗口 10s</span>
+                </div>
+
+                <div id="channelContainer" class="mt-4 space-y-3 flex-1">
+                    <div class="rounded-xl border border-dashed border-line-strong py-8 text-center text-xs text-slate-600">正在获取渠道健康指标…</div>
+                </div>
+
+                <div class="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2 border-t border-line pt-3 text-[11px] text-slate-600">
+                    <div class="flex items-center gap-1.5"><span class="h-1.5 w-1.5 rounded-full bg-rose-500"></span>错误率 ≥ 50% → OPEN 隔离</div>
+                    <div class="flex items-center gap-1.5"><span class="h-1.5 w-1.5 rounded-full bg-amber-500"></span>5 秒后 → HALF_OPEN 试探恢复</div>
+                </div>
+            </section>
+
+            <!-- 面板 3：调试台 + 流水 -->
+            <section class="card xl:col-span-7 rounded-2xl p-5 md:p-6 shadow-sm space-y-6" aria-labelledby="h-playground">
+                <div>
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <h3 id="h-playground" class="flex items-center gap-2 text-base font-semibold">
+                            <svg class="h-5 w-5 text-indigo-600" aria-hidden="true"><use href="#i-terminal"/></svg>
+                            OpenAI 兼容接口调试台
+                        </h3>
+                        <span class="inline-flex items-center gap-2 rounded-md bg-slate-100 px-2 py-1 font-mono text-[11px] ring-1 ring-line-strong">
+                            <span class="rounded bg-emerald-100 px-1.5 text-emerald-800">POST</span>
+                            <span class="text-slate-700">/v1/chat/completions</span>
+                        </span>
+                    </div>
+
+                    <div class="mt-4 grid grid-cols-1 sm:grid-cols-12 gap-3">
+                        <div class="sm:col-span-6">
+                            <label for="chatModel" class="mb-1 block text-xs font-medium text-slate-700">请求模型 model</label>
+                            <select id="chatModel" class="w-full cursor-pointer rounded-lg border border-line-strong bg-white px-3 py-2 text-sm text-slate-900 transition-colors duration-200 hover:border-slate-400 focus:outline-none focus-visible:border-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500/30">
+                                <option value="deepseek-chat">deepseek-chat · 主 ch1 80% / 备 ch2 20%</option>
+                                <option value="mock-gpt">mock-gpt · 单渠道 mock_ch1</option>
+                            </select>
+                        </div>
+                        <div class="sm:col-span-2">
+                            <label for="maxTokens" class="mb-1 block text-xs font-medium text-slate-700">max_tokens</label>
+                            <input id="maxTokens" type="number" min="50" max="2000" value="500" class="num w-full rounded-lg border border-line-strong bg-white px-3 py-2 font-mono text-sm text-slate-900 transition-colors duration-200 hover:border-slate-400 focus:outline-none focus-visible:border-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500/30">
+                        </div>
+                        <div class="sm:col-span-4">
+                            <label for="apiKeyInput" class="mb-1 block text-xs font-medium text-slate-700">API Key</label>
+                            <input id="apiKeyInput" type="text" autocomplete="off" spellcheck="false" value="sk-onegate-001" class="w-full rounded-lg border border-line-strong bg-white px-3 py-2 font-mono text-sm text-slate-900 transition-colors duration-200 hover:border-slate-400 focus:outline-none focus-visible:border-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500/30">
+                        </div>
+                    </div>
+
+                    <div class="mt-3 flex flex-col sm:flex-row gap-2">
+                        <label for="promptInput" class="sr-only">提示词</label>
+                        <input id="promptInput" type="text" value="请介绍一下 OneGate 的高并发架构特色" class="min-w-0 flex-1 rounded-lg border border-line-strong bg-white px-3 py-2 text-sm text-slate-900 transition-colors duration-200 hover:border-slate-400 focus:outline-none focus-visible:border-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500/30">
+                        <button onclick="sendChatRequest()" id="btnSend" class="cursor-pointer inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-5 py-2 text-sm font-semibold text-white shadow-sm transition-colors duration-200 hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 focus-visible:ring-offset-white">
+                            <svg class="h-4 w-4" aria-hidden="true"><use href="#i-send"/></svg><span>发送调用</span>
+                        </button>
+                    </div>
+
+                    <!-- 响应预览 -->
+                    <div id="responseWrap" class="mt-3 hidden overflow-hidden rounded-lg border border-line bg-slate-50">
+                        <div class="flex items-center justify-between border-b border-line bg-white px-3 py-1.5 text-[11px]">
+                            <span class="text-slate-600">响应预览</span>
+                            <span id="responseMeta" class="num font-mono text-slate-600"></span>
+                        </div>
+                        <pre id="responseBox" class="scroll-thin max-h-40 overflow-auto whitespace-pre-wrap break-all px-3 py-2 font-mono text-xs leading-relaxed text-slate-800"></pre>
+                    </div>
+                </div>
+
+                <!-- 流水 -->
+                <div>
+                    <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                        <h4 class="flex items-center gap-2 text-sm font-semibold">
+                            <svg class="h-4 w-4 text-slate-600" aria-hidden="true"><use href="#i-receipt"/></svg>
+                            Token 多退少补流水 <span class="text-xs font-normal text-slate-600">最近 10 条</span>
+                        </h4>
+                        <span class="font-mono text-[11px] text-slate-600">FROZEN → SETTLED / ROLLED_BACK</span>
+                    </div>
+
+                    <div class="scroll-thin overflow-x-auto rounded-xl border border-line">
+                        <table class="w-full min-w-[560px] text-left text-xs">
+                            <thead class="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-600">
+                                <tr>
+                                    <th scope="col" class="px-3 py-2.5 font-medium">请求 ID</th>
+                                    <th scope="col" class="px-3 py-2.5 font-medium">命中渠道</th>
+                                    <th scope="col" class="px-3 py-2.5 text-right font-medium">预冻结 F</th>
+                                    <th scope="col" class="px-3 py-2.5 text-right font-medium">实耗 A</th>
+                                    <th scope="col" class="px-3 py-2.5 text-right font-medium">退还 F−A</th>
+                                    <th scope="col" class="px-3 py-2.5 text-center font-medium">状态</th>
+                                </tr>
+                            </thead>
+                            <tbody id="ledgerTableBody" class="divide-y divide-line bg-white font-mono text-slate-700">
+                                <tr><td colspan="6" class="px-3 py-8 text-center text-slate-600 font-sans">暂无流水</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+        </div>
+
+        <footer class="pb-2 text-center text-[11px] text-slate-500">
+            OneGate · Spring Boot 3.3 · Dubbo 3.3 · Redis Lua 原子计费 · RabbitMQ TTL+DLX 自愈
+        </footer>
+    </main>
+
+    <!-- Toast 容器 -->
+    <div id="toastHost" class="pointer-events-none fixed bottom-4 right-4 z-50 flex w-[min(92vw,360px)] flex-col gap-2" aria-live="polite"></div>
+
+    <script>
+        const GATEWAY_URL = window.location.origin;
+        const BILLING_URL = "http://127.0.0.1:8081";
+        const TENANT_ID = "tenant_001";
+
+        let autoRefreshTimer = null;
+
+        const ICON = (id, cls = "h-4 w-4") => `<svg class="${cls}" aria-hidden="true"><use href="#${id}"/></svg>`;
+        const fmt = n => Number(n ?? 0).toLocaleString();
+        const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+        /* ---------- Toast ---------- */
+        function toast(message, type = 'info') {
+            const styles = {
+                info:    ['ring-sky-300', 'text-sky-600', 'i-info'],
+                success: ['ring-emerald-300', 'text-emerald-600', 'i-check'],
+                error:   ['ring-rose-300', 'text-rose-600', 'i-alert']
+            }[type];
+            const el = document.createElement('div');
+            el.className = `toast-in pointer-events-auto flex items-start gap-2.5 rounded-xl bg-white px-3.5 py-3 text-xs text-slate-800 shadow-lg shadow-slate-300/50 ring-1 ${styles[0]}`;
+            el.innerHTML = `<span class="mt-0.5 ${styles[1]}">${ICON(styles[2])}</span><span class="leading-relaxed">${esc(message)}</span>`;
+            document.getElementById('toastHost').appendChild(el);
+            setTimeout(() => el.remove(), 4200);
+        }
+
+        /* ---------- 服务连通性 ---------- */
+        function setServiceStatus(id, ok) {
+            const pill = document.getElementById(id);
+            if (!pill) return;
+            const dot = pill.firstElementChild;
+            if (ok) {
+                pill.className = "inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs text-emerald-800 ring-1 ring-emerald-300";
+                dot.className = "h-1.5 w-1.5 rounded-full bg-emerald-500";
+            } else {
+                pill.className = "inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-2.5 py-1 text-xs text-rose-800 ring-1 ring-rose-300";
+                dot.className = "h-1.5 w-1.5 rounded-full bg-rose-500";
+            }
+        }
+
+        /* ---------- 黄金对账 ---------- */
+        async function fetchReconcile() {
+            try {
+                const res = await fetch(`${BILLING_URL}/admin/reconcile/${TENANT_ID}`);
+                if (!res.ok) { setServiceStatus('pillBilling', false); return; }
+                setServiceStatus('pillBilling', true);
+                const data = await res.json();
+
+                document.getElementById('statInit').textContent = fmt(data.initQuota);
+                document.getElementById('statAvail').textContent = fmt(data.redisAvail);
+                document.getElementById('statFrozen').textContent = fmt(data.redisFrozen);
+                document.getElementById('statUsed').textContent = fmt(data.settledActualTokens);
+
+                // 额度构成条
+                const init = Number(data.initQuota) || 0;
+                const pct = v => init > 0 ? Math.max(0, Math.min(100, (Number(v) / init) * 100)) : 0;
+                const pa = pct(data.redisAvail), pf = pct(data.redisFrozen), pu = pct(data.settledActualTokens);
+                document.getElementById('barAvail').style.width = pa + '%';
+                document.getElementById('barFrozen').style.width = pf + '%';
+                document.getElementById('barUsed').style.width = pu + '%';
+                document.getElementById('splitLegend').textContent =
+                    `可用 ${pa.toFixed(1)}% · 冻结 ${pf.toFixed(1)}% · 实耗 ${pu.toFixed(1)}%`;
+
+                const banner = document.getElementById('reconcileBanner');
+                const icon = document.getElementById('reconcileIcon');
+                const text = document.getElementById('reconcileStatusText');
+                const formula = document.getElementById('reconcileFormula');
+                const base = "mt-4 flex flex-col md:flex-row md:items-center justify-between gap-2 rounded-xl border px-4 py-3 transition-colors duration-300";
+
+                if (data.balanced === true && data.diffTokens === 0) {
+                    banner.className = `${base} border-emerald-300 bg-emerald-50`;
+                    icon.className = "grid h-6 w-6 place-items-center rounded-full bg-emerald-100 text-emerald-700";
+                    icon.innerHTML = ICON('i-check');
+                    text.className = "text-sm font-semibold text-emerald-800";
+                    text.textContent = "账实完全守恒 · 误差 0 Token";
+                } else {
+                    banner.className = `${base} border-rose-300 bg-rose-50`;
+                    icon.className = "grid h-6 w-6 place-items-center rounded-full bg-rose-100 text-rose-700";
+                    icon.innerHTML = ICON('i-alert');
+                    text.className = "text-sm font-semibold text-rose-800";
+                    text.textContent = `账目偏差警告 · 差额 ${data.diffTokens} Token`;
+                }
+                formula.textContent = data.formula || "";
+            } catch (err) {
+                setServiceStatus('pillBilling', false);
+                console.warn("读取对账接口失败:", err);
+            }
+        }
+
+        /* ---------- 渠道沙盘 ---------- */
+        const STATE_STYLE = {
+            CLOSED:    { cls: 'bg-emerald-50 text-emerald-800 ring-emerald-300', dot: 'bg-emerald-500', label: 'CLOSED · 正常',    ring: 'ring-line' },
+            OPEN:      { cls: 'bg-rose-50 text-rose-800 ring-rose-300',          dot: 'bg-rose-500',    label: 'OPEN · 已熔断',    ring: 'ring-rose-300 bg-rose-50/40' },
+            HALF_OPEN: { cls: 'bg-amber-50 text-amber-800 ring-amber-300',       dot: 'bg-amber-500',   label: 'HALF_OPEN · 试探', ring: 'ring-amber-300 bg-amber-50/40' }
+        };
+
+        async function fetchChannels() {
+            try {
+                const res = await fetch(`${GATEWAY_URL}/v1/gateway/channels/health`);
+                if (!res.ok) { setServiceStatus('pillGateway', false); return; }
+                setServiceStatus('pillGateway', true);
+                const channels = await res.json();
+
+                const faultRes = await fetch(`${GATEWAY_URL}/mock/llm/fault/list`);
+                const faults = faultRes.ok ? await faultRes.json() : {};
+
+                const container = document.getElementById('channelContainer');
+                container.innerHTML = "";
+
+                channels.forEach(ch => {
+                    const isFaulty = faults[ch.channelCode] && faults[ch.channelCode] > 0;
+                    const st = STATE_STYLE[ch.circuitState] || STATE_STYLE.HALF_OPEN;
+                    const err = Number(ch.errorRate) || 0;
+                    const barColor = err >= 50 ? 'bg-rose-500' : (err > 0 ? 'bg-amber-500' : 'bg-emerald-500');
+                    const code = esc(ch.channelCode);
+
+                    const card = document.createElement('div');
+                    card.className = `rounded-xl bg-raised p-4 ring-1 transition-colors duration-300 ${st.ring} ${ch.circuitState === 'OPEN' ? 'breathe' : ''}`;
+                    card.innerHTML = `
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="min-w-0">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <span class="truncate font-mono text-sm font-semibold text-slate-900">${code}</span>
+                                    <span class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-0.5 font-mono text-[11px] ring-1 ${st.cls}">
+                                        <span class="h-1.5 w-1.5 rounded-full ${st.dot}"></span>${st.label}
+                                    </span>
+                                </div>
+                                <div class="mt-1 text-[11px] text-slate-600">模型 <code class="font-mono text-slate-800">${esc(ch.modelName)}</code></div>
+                            </div>
+                            <div class="shrink-0 text-right">
+                                <div class="num font-mono text-lg font-semibold text-indigo-700">${esc(ch.weight)}<span class="text-xs">%</span></div>
+                                <div class="text-[10px] text-slate-600">路由权重</div>
+                            </div>
+                        </div>
+
+                        <div class="mt-3">
+                            <div class="mb-1 flex items-center justify-between text-[11px]">
+                                <span class="text-slate-600">滑动窗口错误率</span>
+                                <span class="num font-mono ${err > 0 ? 'font-semibold text-rose-700' : 'text-slate-700'}">${err}% <span class="text-slate-500">(${esc(ch.failedRequests)}/${esc(ch.totalRequests)})</span></span>
+                            </div>
+                            <div class="relative h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                                <div class="h-full ${barColor} transition-[width] duration-300" style="width:${Math.min(err, 100)}%"></div>
+                                <span class="absolute inset-y-0 left-1/2 w-px bg-slate-500/70" title="熔断阈值 50%"></span>
+                            </div>
+                        </div>
+
+                        <div class="mt-3 flex items-center justify-between gap-3 border-t border-line pt-3">
+                            <span id="lbl-${code}" class="text-xs ${isFaulty ? 'font-semibold text-rose-700' : 'text-slate-700'}">${isFaulty ? '429 故障注入中' : '模拟 429 限流故障'}</span>
+                            <button type="button" role="switch" aria-checked="${isFaulty ? 'true' : 'false'}" aria-labelledby="lbl-${code}"
+                                onclick="toggleChannelFault('${code}', ${!isFaulty})"
+                                class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2 focus-visible:ring-offset-white ${isFaulty ? 'bg-rose-500' : 'bg-slate-300'}">
+                                <span class="inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform duration-200 ${isFaulty ? 'translate-x-6' : 'translate-x-1'}"></span>
+                            </button>
+                        </div>
+                    `;
+                    container.appendChild(card);
+                });
+            } catch (err) {
+                setServiceStatus('pillGateway', false);
+                console.warn("读取渠道健康失败:", err);
+            }
+        }
+
+        /* ---------- 流水 ---------- */
+        const LEDGER_STYLE = {
+            SETTLED:     'bg-emerald-50 text-emerald-800 ring-emerald-300',
+            ROLLED_BACK: 'bg-amber-50 text-amber-800 ring-amber-300',
+            FROZEN:      'bg-sky-50 text-sky-800 ring-sky-300'
+        };
+
+        async function fetchLedgers() {
+            try {
+                const res = await fetch(`${BILLING_URL}/admin/ledger/list?tenantId=${TENANT_ID}&limit=10`);
+                if (!res.ok) return;
+                const ledgers = await res.json();
+
+                const tbody = document.getElementById('ledgerTableBody');
+                if (!ledgers || ledgers.length === 0) {
+                    tbody.innerHTML = `<tr><td colspan="6" class="px-3 py-8 text-center font-sans text-slate-600">暂无流水，发送一次调用试试</td></tr>`;
+                    return;
+                }
+
+                tbody.innerHTML = ledgers.map(l => {
+                    const cls = LEDGER_STYLE[l.status] || 'bg-slate-100 text-slate-700 ring-slate-300';
+                    return `
+                        <tr class="transition-colors duration-150 hover:bg-slate-50">
+                            <td class="whitespace-nowrap px-3 py-2.5 text-[11px] text-slate-600" title="${esc(l.reqId)}">${esc(String(l.reqId).substring(0, 14))}…</td>
+                            <td class="whitespace-nowrap px-3 py-2.5 text-slate-800">${esc(l.channelCode || 'unknown')}</td>
+                            <td class="num px-3 py-2.5 text-right text-slate-600">${fmt(l.frozenTokens)}</td>
+                            <td class="num px-3 py-2.5 text-right font-semibold text-slate-900">${fmt(l.actualTokens)}</td>
+                            <td class="num px-3 py-2.5 text-right text-emerald-700">+${fmt(l.refundTokens)}</td>
+                            <td class="px-3 py-2.5 text-center">
+                                <span class="inline-block whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-medium ring-1 ${cls}">${esc(l.status)}</span>
+                            </td>
+                        </tr>`;
+                }).join('');
+            } catch (err) {
+                console.warn("读取流水账单失败:", err);
+            }
+        }
+
+        /* ---------- 操作 ---------- */
+        async function toggleChannelFault(channelCode, enable) {
+            try {
+                await fetch(`${GATEWAY_URL}/mock/llm/${channelCode}/fault`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ enabled: enable, statusCode: 429 })
+                });
+                toast(enable ? `已向 ${channelCode} 注入 429 故障` : `已解除 ${channelCode} 的故障注入`, enable ? 'error' : 'success');
+                refreshAll();
+            } catch (err) {
+                toast("设置故障注入失败: " + err, 'error');
+            }
+        }
+
+        async function resetTenantQuota() {
+            try {
+                await fetch(`${BILLING_URL}/admin/tenant/reset-quota?tenantId=${TENANT_ID}&quota=10000`, { method: 'POST' });
+                await fetch(`${GATEWAY_URL}/v1/gateway/short-circuit/clear`, { method: 'POST' });
+                toast("额度已重置为 10,000，流水与本地短路缓存已清空", 'success');
+                refreshAll();
+            } catch (err) {
+                toast("重置配额失败: " + err, 'error');
+            }
+        }
+
+        async function injectHangingDeadlock() {
+            try {
+                await fetch(`${BILLING_URL}/admin/test/freeze-only?tenantId=${TENANT_ID}&freezeTokens=500&ttlSeconds=2`, { method: 'POST' });
+                toast("已冻结 500 Token 且不结算，2 秒后将由死信队列自动回滚", 'info');
+                refreshAll();
+                setTimeout(refreshAll, 2500); // 2.5 秒后观察自动回滚
+            } catch (err) {
+                toast("注入悬挂死账失败: " + err, 'error');
+            }
+        }
+
+        async function runConcurrencyRace() {
+            toast("10 个并发请求同时争抢额度，验证 100% 防超卖且账目 0 误差", 'info');
+            const promises = [];
+            for (let i = 0; i < 10; i++) {
+                promises.push(
+                    fetch(`${GATEWAY_URL}/v1/chat/completions`, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Authorization': 'Bearer sk-onegate-001'
+                        },
+                        body: JSON.stringify({
+                            model: 'deepseek-chat',
+                            messages: [{ role: 'user', content: 'race test ' + i }],
+                            max_tokens: 500
+                        })
+                    }).then(r => r.status).catch(() => 0)
+                );
+            }
+            const codes = await Promise.all(promises);
+            const ok = codes.filter(c => c === 200).length;
+            const rejected = codes.filter(c => c === 402).length;
+            toast(`争抢完成：放行 ${ok} · 额度不足拦截 ${rejected} · 其他 ${codes.length - ok - rejected}`, rejected > 0 ? 'success' : 'info');
+            refreshAll();
+        }
+
+        async function sendChatRequest() {
+            const btn = document.getElementById('btnSend');
+            const wrap = document.getElementById('responseWrap');
+            const box = document.getElementById('responseBox');
+            const meta = document.getElementById('responseMeta');
+            const model = document.getElementById('chatModel').value;
+            const maxTokens = parseInt(document.getElementById('maxTokens').value) || 500;
+            const apiKey = document.getElementById('apiKeyInput').value;
+            const prompt = document.getElementById('promptInput').value;
+
+            btn.disabled = true;
+            btn.innerHTML = `<svg class="h-4 w-4 animate-spin" aria-hidden="true"><use href="#i-loader"/></svg><span>路由中…</span>`;
+            wrap.classList.remove('hidden');
+            meta.textContent = "";
+            box.textContent = "网关鉴权 → Caffeine 校验 → Redis 预冻结 → 渠道路由与熔断 → 上游调用中…";
+
+            const t0 = performance.now();
+            try {
+                const res = await fetch(`${GATEWAY_URL}/v1/chat/completions`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${apiKey}`
+                    },
+                    body: JSON.stringify({
+                        model: model,
+                        messages: [{ role: 'user', content: prompt }],
+                        max_tokens: maxTokens
+                    })
+                });
+
+                const json = await res.json();
+                const cost = Math.round(performance.now() - t0);
+                const okCls = res.ok ? 'text-emerald-700' : 'text-rose-700';
+                meta.innerHTML = `<span class="${okCls}">HTTP ${res.status}</span> · ${cost} ms`;
+                box.textContent = JSON.stringify(json, null, 2);
+                setTimeout(refreshAll, 300);
+            } catch (err) {
+                meta.innerHTML = `<span class="text-rose-700">请求失败</span>`;
+                box.textContent = "请求异常: " + err;
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = `<svg class="h-4 w-4" aria-hidden="true"><use href="#i-send"/></svg><span>发送调用</span>`;
+            }
+        }
+
+        function refreshAll() {
+            fetchReconcile();
+            fetchChannels();
+            fetchLedgers();
+        }
+
+        window.onload = () => {
+            refreshAll();
+            autoRefreshTimer = setInterval(refreshAll, 1500);
+        };
+    </script>
+</body>
+</html>
